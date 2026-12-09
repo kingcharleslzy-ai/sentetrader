@@ -136,14 +136,16 @@ async def test_usd_round_trips_carry_the_engine_fee_not_the_domestic_schedule(tm
                          {"source": "custom", "default": {"mode": "per_lot", "open": 7, "closeToday": 7, "closeYesterday": 7},
                           "overrides": []}):
             fees.save(USER, schedule)
-            review = await account_trade_review(store, provider, fees, USER, symbol=None, days=30, trading_account_id=USD)
+            review = await account_trade_review(store, provider, fees, USER, symbol=None, days=30, trading_account_id=USD,
+                                                  now=at("2026-10-22T09:00:00-04:00"))
             [trade] = review["trades"]
             assert (trade["gross"], trade["fees"], trade["net"]) == (-90.0, 5.0, -95.0)
             assert review["costSource"] == "foreign" and review["currency"] == "USD"
             assert review["estimatedCommission"] == 5.0 and review["estimatedNet"] == -95.0
         # The engine's fee unreadable (an expired contract): gross only, never the domestic 7 元.
         provider.market_snapshot = lambda turn_id, symbol: {"volumeMultiple": 100}
-        review = await account_trade_review(store, provider, fees, USER, symbol=None, days=30, trading_account_id=USD)
+        review = await account_trade_review(store, provider, fees, USER, symbol=None, days=30, trading_account_id=USD,
+                                                  now=at("2026-10-22T09:00:00-04:00"))
         assert review["trades"][0]["fees"] is None and review["trades"][0]["net"] is None
         assert review["costSource"] == "account"
     finally:

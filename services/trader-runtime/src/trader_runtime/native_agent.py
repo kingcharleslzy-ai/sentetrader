@@ -4010,6 +4010,11 @@ class NativeAgentAdapter:
                         light_reasoning=light_reasoning, endpoint=plan, reasoning_effort=reasoning_effort)
                 except Exception as error:  # noqa: BLE001 — no provider text: it may quote response headers
                     log.info("news_plan_fallback user=%s error=%s", usage_user, type(error).__name__)
+        # The official fallback is the job's own model, and only while its key is configured (the job passes
+        # model=None otherwise): with the official key paused the news jobs stop when the 套餐 does, instead of
+        # landing on another paid model through the conversation default.
+        if endpoint is None and usage_user in PLAN_USERS and model is None:
+            raise NativeAgentError("model_unavailable")
         private_client = self._make_client(endpoint) if endpoint is not None else None
         endpoint = endpoint or self._endpoint_for(model)
         effort: str | None = reasoning_effort
