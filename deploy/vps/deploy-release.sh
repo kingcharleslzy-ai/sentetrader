@@ -77,6 +77,10 @@ PYPI_INDEX=${PYPI_INDEX:-https://mirrors.tencentyun.com/pypi/simple}
 # arg; deb.debian.org is slow from both CN builders. Same split as the PyPI indexes above.
 NAS_APT_MIRROR=${NAS_APT_MIRROR:-http://mirrors.aliyun.com}
 APT_MIRROR=${APT_MIRROR:-http://mirrors.tencentyun.com}
+# Upper bound (seconds) on every `docker pull` below. A pull has no timeout of its own: on 2026-12-09 a
+# network stall left the NAS base-image pull hanging for over an hour, holding its half-fetched layers
+# so every later pull queued behind it. Timing out kills the client, which cancels the daemon's pull.
+PULL_TIMEOUT=${PULL_TIMEOUT:-600}
 BASE=/opt/ai-trader
 DRY=0
 while [ $# -gt 0 ]; do
@@ -281,12 +285,12 @@ if [ "$DRY" = 1 ] || [ "$REUSE" = 0 ]; then
     # registry mirrors (/etc/docker/daemon.json, installed 2026-10-09) — without them BuildKit's
     # resolver dials auth.docker.io directly, bypassing the SOCKS proxy `docker pull` uses, and
     # hangs into a token-fetch timeout from the CN home network.
-    if ! run_nas "cd $NAS_BUILD_ROOT/$SHA && for base in \$(awk 'toupper(\$1)==\"FROM\" {print \$2}' services/trader-runtime/Dockerfile.cloud services/tqkq-sidecar/Dockerfile.cloud | sort -u); do docker pull \"\$base\" >/dev/null || exit 1; done && docker build -q -f services/trader-runtime/Dockerfile.cloud --build-arg PIP_INDEX_URL='$NAS_PYPI_INDEX' --build-arg UV_DEFAULT_INDEX='$NAS_PYPI_INDEX' -t $NAS_PUSH_PREFIX/ai-trader-runtime:$SHA . >/dev/null && docker build -q -f services/tqkq-sidecar/Dockerfile.cloud --build-arg PIP_INDEX_URL='$NAS_PYPI_INDEX' --build-arg UV_DEFAULT_INDEX='$NAS_PYPI_INDEX' --build-arg APT_MIRROR='$NAS_APT_MIRROR' -t $NAS_PUSH_PREFIX/ai-trader-sidecar:$SHA . >/dev/null && docker push $NAS_PUSH_PREFIX/ai-trader-runtime:$SHA && docker push $NAS_PUSH_PREFIX/ai-trader-sidecar:$SHA"; then
+    if ! run_nas "cd $NAS_BUILD_ROOT/$SHA && for base in \$(awk 'toupper(\$1)==\"FROM\" {print \$2}' services/trader-runtime/Dockerfile.cloud services/tqkq-sidecar/Dockerfile.cloud | sort -u); do timeout $PULL_TIMEOUT docker pull \"\$base\" >/dev/null || { echo \"BASE_PULL_FAILED: \$base (failed or exceeded ${PULL_TIMEOUT}s)\" >&2; exit 1; }; done && docker build -q -f services/trader-runtime/Dockerfile.cloud --build-arg PIP_INDEX_URL='$NAS_PYPI_INDEX' --build-arg UV_DEFAULT_INDEX='$NAS_PYPI_INDEX' -t $NAS_PUSH_PREFIX/ai-trader-runtime:$SHA . >/dev/null && docker build -q -f services/tqkq-sidecar/Dockerfile.cloud --build-arg PIP_INDEX_URL='$NAS_PYPI_INDEX' --build-arg UV_DEFAULT_INDEX='$NAS_PYPI_INDEX' --build-arg APT_MIRROR='$NAS_APT_MIRROR' -t $NAS_PUSH_PREFIX/ai-trader-sidecar:$SHA . >/dev/null && docker push $NAS_PUSH_PREFIX/ai-trader-runtime:$SHA && docker push $NAS_PUSH_PREFIX/ai-trader-sidecar:$SHA"; then
       echo "NAS_BUILD_OR_PUSH_FAILED: check the NAS ($NAS_HOST: systemctl status ai-trader-tunnel, docker) or rerun with --build-on-host" >&2
       exit 1
     fi
-    run "$HOST" "sudo docker pull $REGISTRY/ai-trader-runtime:$SHA && sudo docker pull $REGISTRY/ai-trader-sidecar:$SHA" || {
-      echo "REGISTRY_PULL_FAILED: is the registry running on $HOST (docker compose -p ai-trader-registry ps)?" >&2
+    run "$HOST" "sudo timeout $PULL_TIMEOUT docker pull $REGISTRY/ai-trader-runtime:$SHA && sudo timeout $PULL_TIMEOUT docker pull $REGISTRY/ai-trader-sidecar:$SHA" || {
+      echo "REGISTRY_PULL_FAILED (or exceeded ${PULL_TIMEOUT}s): is the registry running on $HOST (docker compose -p ai-trader-registry ps)?" >&2
       exit 1
     }
     [ "$DRY" = 1 ] || verify_registry_images || exit 1
