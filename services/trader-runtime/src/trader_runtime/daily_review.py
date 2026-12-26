@@ -29,7 +29,8 @@ New York time that day, after CME's 17:00 close (05:15 / 06:15 Beijing the next 
 saving) — never at the Beijing 15:15 mid-session. Its amounts are in 美元 and its fees the foreign
 engine's per-lot USD fee (``account_trade_review``). Before the model is called
 the run claims the review (a push-notice claim row; a claim older than GENERATION_CLAIM_SECONDS is
-taken over), so it is generated and saved once, and the delivery sends exactly that saved text: a
+taken over); the attempt token fences both result storage and failure cleanup, so an expired
+worker cannot overwrite or release its successor. The delivery sends exactly the saved text: a
 saved 15:15 review that was not delivered yet (a handoff, a failed delivery) is delivered as saved,
 never regenerated. "No fills" is only concluded from current account activity (fresh, orders
 initialized) and is never final for the day: a later round looks again. The review's `pushed_at`
@@ -677,8 +678,9 @@ class DailyReviewService:
     def _lock(self, user_id: str, account_id: str) -> asyncio.Lock:
         return self._locks.setdefault((user_id, account_id), asyncio.Lock())
 
-    async def generate(self, user_id: str, services: Any, trading_day: str, *, reason: str) -> dict[str, Any] | None:
-        """Build and store (overwrite) the day's review; None when the day has no fills."""
+    async def generate(self, user_id: str, services: Any, trading_day: str, *, reason: str,
+                       generation_token: str | None = None) -> dict[str, Any] | None:
+        """Build and store the review; None for no fills or an expired automatic generation attempt."""
         async with self._lock(user_id, services.account_id):
             payload = await self.build(user_id, services, trading_day, reason=reason)
             if payload is not None:
@@ -688,8 +690,15 @@ class DailyReviewService:
                 fresh = payload["observation"]
                 if kept and kept.get("status") != "pending" and (fresh is None or fresh.get("key") == kept.get("key")):
                     payload["observation"] = kept   # an answered observation stays answered on this day
-                self.app.state.store.save_daily_review(user_id=user_id, account_id=services.account_id,
-                                                       trading_day=trading_day, payload=payload, version=VERSION)
+                if generation_token is not None:
+                    if not self.app.state.store.save_claimed_daily_review(
+                        user_id=user_id, account_id=services.account_id, trading_day=trading_day,
+                        token=generation_token, payload=payload, version=VERSION,
+                    ):
+                        return None  # expired attempt: do not store or deliver its late result
+                else:
+                    self.app.state.store.save_daily_review(user_id=user_id, account_id=services.account_id,
+                                                           trading_day=trading_day, payload=payload, version=VERSION)
             return payload
 
     # -- the 15:15 run (17:15 New York for a USD sub-account)
@@ -737,20 +746,21 @@ class DailyReviewService:
             log.debug("daily_review_skipped account=%s error=%s", account_id, error)
             return None   # an account still connecting (or activity not current) is tried again next round
         stale_before = datetime.fromtimestamp(time.time() - GENERATION_CLAIM_SECONDS, UTC).isoformat()
-        if not store.claim_daily_review_generation(user_id=user_id, account_id=account_id, trading_day=day,
-                                                   stale_before=stale_before):
+        token = store.claim_daily_review_generation(user_id=user_id, account_id=account_id, trading_day=day,
+                                                    stale_before=stale_before)
+        if token is None:
             return None   # another process is generating it; the next round delivers what it saved
         try:
-            payload = await self.generate(user_id, services, day, reason="auto")
+            payload = await self.generate(user_id, services, day, reason="auto", generation_token=token)
         except (KeyError, ValueError, RuntimeError) as error:
-            store.release_daily_review_generation(user_id=user_id, account_id=account_id, trading_day=day)
+            store.release_daily_review_generation(user_id=user_id, account_id=account_id, trading_day=day, token=token)
             log.debug("daily_review_skipped account=%s error=%s", account_id, error)
             return None
         except BaseException:
-            store.release_daily_review_generation(user_id=user_id, account_id=account_id, trading_day=day)
+            store.release_daily_review_generation(user_id=user_id, account_id=account_id, trading_day=day, token=token)
             raise
         if payload is None:
-            store.release_daily_review_generation(user_id=user_id, account_id=account_id, trading_day=day)
+            store.release_daily_review_generation(user_id=user_id, account_id=account_id, trading_day=day, token=token)
         return payload
 
     async def deliver(self, user_id: str, account_id: str, payload: dict[str, Any]) -> bool:

@@ -282,12 +282,13 @@ async def test_the_review_is_generated_once_and_the_push_carries_the_archived_te
         session_id = (await http.post("/api/sessions", json={"mode": "local", "agentId": "native"})).json()["sessionId"]
         clock["now"] = bj(15, 16)
         stale_before = (datetime.now(UTC) - timedelta(minutes=10)).isoformat()
-        assert store.claim_daily_review_generation(user_id=USER, account_id=account.account_id, trading_day=DAY,
-                                                   stale_before=stale_before)  # the other slot is generating
+        generation_token = store.claim_daily_review_generation(
+            user_id=USER, account_id=account.account_id, trading_day=DAY, stale_before=stale_before)
+        assert generation_token  # the other slot is generating
         assert await service.run_once() == 0 and model.calls == []
         model.answer = {"summary": "另一槽生成的复盘。"}
         other = DailyReviewService(app, now=lambda: clock["now"], adapter_for=lambda user: model)
-        saved = await other.generate(USER, account, DAY, reason="auto")  # it saved, then lost the lease
+        saved = await other.generate(USER, account, DAY, reason="auto", generation_token=generation_token)
         model.answer = {"summary": "这一槽不该再生成。"}
         assert await service.run_once() == 1
         assert len(model.calls) == 1  # generated once, by the claimer

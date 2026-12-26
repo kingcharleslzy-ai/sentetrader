@@ -981,6 +981,7 @@ class StoreBase:
                     user_id TEXT NOT NULL,
                     key TEXT NOT NULL,
                     created_at TEXT NOT NULL,
+                    claim_token TEXT,
                     PRIMARY KEY (user_id, key)
                 );
                 -- 今日复盘 (2026-10-06): one review per user × account × trading day, regenerated in
@@ -1127,6 +1128,8 @@ class StoreBase:
                 );
                 """
             )
+            # #1486: old generation claims remain valid until stale, then a tokenized attempt replaces them.
+            self._add_column("push_notices", "claim_token TEXT")
             # The contract multiple each fill was worth: only in the CREATE above, so a database made
             # before it never had the column and every /api/trade-review read raised "no such column:
             # volume_multiple" (2026-09-19, the mac runner's long-lived e2e database).
