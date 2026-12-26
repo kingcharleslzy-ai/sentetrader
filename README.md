@@ -52,11 +52,11 @@
 
 ## 注册
 
-首次登录填写邀请码 **`sente`**。
+官方云可用本站账号或快期账号登录。注册本站账号或首次用快期账号登录时，填写邀请码 **`sente`**。快期只用于登录和行情，模拟资金、委托与成交都在本站模拟账户，不同步到快期。
 
 ## 自建版：装在自己电脑上，不连我们的服务器
 
-和官方云同一套服务（行情、本站模拟成交、AI 与策略），装成后台服务，用浏览器打开。行情和模拟成交用你自己的快期账号（[免费注册](https://account.shinnytech.com/)），AI 用你自己的 DeepSeek 密钥（可先不填，用离线演示 AI）；账号、密钥和数据都只存在你自己的电脑上。实盘交易始终关闭。
+和官方云同一套服务（行情、本站模拟成交、AI 与策略），装成后台服务，用浏览器打开。快期账号（[免费注册](https://account.shinnytech.com/)）只用于行情；模拟资金、委托与成交都在自建实例的本站模拟账户，不同步到快期。AI 用你自己的 DeepSeek 密钥（可先不填，用离线演示 AI）；账号、密钥和数据都只存在你自己的电脑上。实盘交易始终关闭。
 
 先装 [uv](https://docs.astral.sh/uv/getting-started/installation/) 和 [Node 22](https://nodejs.org/)，下载本仓库，在仓库目录里运行：
 
@@ -70,7 +70,7 @@ Windows 用 PowerShell：
 powershell -ExecutionPolicy Bypass -File deploy\self-host\install.ps1
 ```
 
-安装会问登录用户名和密码、快期账号和 DeepSeek 密钥，然后登记开机自启的后台服务，并打开 `http://127.0.0.1:8787/`。用刚设的用户名和密码登录，就落在你自己的本站模拟账户上（100 万模拟资金）；快期账号只负责行情。之后：
+安装会问登录用户名和密码、快期账号和 DeepSeek 密钥，然后登记开机自启的后台服务，并打开 `http://127.0.0.1:8787/`。用刚设的用户名和密码登录，就落在你自己的本站模拟账户上（100 万模拟资金）。之后：
 
 - 更新：`git pull` 后再运行一次安装命令。
 - 改账号或密钥：`services/trader-runtime/.venv/bin/python deploy/self-host/sente.py setup`（Windows 为 `.venv\Scripts\python.exe`），再运行一次安装命令。
@@ -86,7 +86,7 @@ powershell -ExecutionPolicy Bypass -File deploy\self-host\install.ps1
 apps/client/                 网页与桌面共用的界面（React + Vite）
 apps/desktop/                桌面壳（Tauri 2）、命令行与 MCP
 services/trader-runtime/     本机/云端服务：模型、策略、回测、模拟交易
-services/tqkq-sidecar/       快期行情、模拟撮合与回放
+services/tqkq-sidecar/       快期行情、本站模拟撮合与回放
 services/mt5-bridge/         外盘只读行情桥（可选）
 packages/ui-events/          前后端共用的事件契约
 skills/ai-trader/            外部 AI 操作指南（MCP / CLI）
