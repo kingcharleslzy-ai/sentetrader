@@ -376,11 +376,14 @@ mkdir -p \$base/backups/$VERSION
 # mismatch aborts the release here, before the env swap and before any container is touched.
 db=/var/lib/docker/volumes/ai-trader-production_ai-trader-cloud-data/_data/ai-trader.sqlite3
 backup=\$base/backups/$VERSION/before-$SHORT.sqlite3
-rm -f "\$backup" "\$backup-wal" "\$backup-shm"
 checker=\$(mktemp)
 cat > "\$checker" <<'PY'
-import sqlite3, sys
+import os
+import sqlite3
+import sys
+from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 TABLES = ("sessions", "events", "proposals", "proposal_audit", "tqkq_sim_order_links",
           "ai_execution_authorizations", "ai_stop_orders", "account_trades",
@@ -393,31 +396,36 @@ def counts(connection):
             for name in TABLES if name in present}
 
 
-source_path, backup_path = sys.argv[1], sys.argv[2]
-# Never create a missing source and mistake its empty schema for a verified backup.
-source = sqlite3.connect(Path(source_path).resolve().as_uri() + "?mode=ro", uri=True)
-before = counts(source)
-# These core tables predate optional features. Empty business tables are valid;
-# a missing/uninitialized/wrong database is not a Runtime recovery point.
-missing = {"sessions", "events", "proposals"} - before.keys()
-if missing:
-    source.close()
-    print("backup source is not an initialized Runtime database: missing " + ", ".join(sorted(missing)))
-    sys.exit(1)
-backup = sqlite3.connect(backup_path)
-source.backup(backup)
-after = counts(source)
-copied = counts(backup)
-integrity = backup.execute("PRAGMA integrity_check").fetchone()[0]
-backup.close()
-source.close()
-# A write landing during the copy may put the backup one row ahead of "before"; losing a committed
-# row (the cp defect) puts it below, and that is what fails the release.
-drifted = [name for name in before if not before[name] <= copied.get(name, -1) <= after[name]]
-if integrity != "ok" or drifted or set(copied) != set(before):
-    print("backup inconsistent: integrity=%s tables=%s before=%s copied=%s after=%s"
-          % (integrity, drifted, before, copied, after))
-    sys.exit(1)
+source_path, backup_path = map(Path, sys.argv[1:3])
+# Never remove the existing recovery point before its replacement is verified.
+with closing(sqlite3.connect(source_path.resolve().as_uri() + "?mode=ro", uri=True)) as source:
+    before = counts(source)
+    # Missing/uninitialized/wrong databases are not Runtime recovery points.
+    missing = {"sessions", "events", "proposals"} - before.keys()
+    if missing:
+        print("backup source is not an initialized Runtime database: missing " + ", ".join(sorted(missing)))
+        sys.exit(1)
+    with TemporaryDirectory(prefix=".runtime-backup-", dir=backup_path.parent) as scratch:
+        candidate = Path(scratch) / "candidate.sqlite3"
+        with closing(sqlite3.connect(candidate)) as staged:
+            source.backup(staged)
+            after = counts(source)
+            # Publish a single self-contained file, never a database that needs staged sidecars.
+            if staged.execute("PRAGMA journal_mode=DELETE").fetchone()[0] != "delete":
+                sys.exit("backup candidate requires a separate journal")
+        with closing(sqlite3.connect(candidate.resolve().as_uri() + "?mode=ro", uri=True)) as staged:
+            copied = counts(staged)
+            integrity = staged.execute("PRAGMA integrity_check").fetchone()[0]
+        # Copy can include a concurrent commit, but must not lose rows already seen in before.
+        drifted = [name for name in before if not before[name] <= copied.get(name, -1) <= after[name]]
+        if integrity != "ok" or drifted or set(copied) != set(before):
+            print("backup inconsistent: integrity=%s tables=%s before=%s copied=%s after=%s"
+                  % (integrity, drifted, before, copied, after))
+            sys.exit(1)
+        # Do not pair the verified file with a journal from an existing restore attempt.
+        if any(os.path.lexists(str(backup_path) + suffix) for suffix in ("-wal", "-shm", "-journal")):
+            sys.exit("backup destination has SQLite sidecars; leaving it untouched")
+        os.replace(candidate, backup_path)
 print("backup verified: " + ", ".join("%s=%d" % (name, copied[name]) for name in sorted(copied)))
 PY
 if ! python3 "\$checker" "\$db" "\$backup"; then rm -f "\$checker"; echo BACKUP_NOT_CONSISTENT >&2; exit 1; fi
