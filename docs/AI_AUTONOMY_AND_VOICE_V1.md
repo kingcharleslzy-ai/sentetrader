@@ -2,9 +2,9 @@
 
 ## 1. 目标
 
-AI Trader 在 `liveTrading=disabled`、仅连接 TqKq 模拟账户的前提下，允许 AI 直接提交模拟限价委托、查询或撤销活动委托、减少已有持仓，以及设置确定性的止损触发器。模拟盘不逐张要求本人点击授权，Runtime 按需自动建立内部执行租约。
+AI Trader 在 `liveTrading=disabled`、仅连接本站模拟账户（快期模拟交易已下线，快期仅用于登录验证与行情）的前提下，允许 AI 直接提交模拟限价委托、查询或撤销活动委托、减少已有持仓，以及设置确定性的止损触发器。模拟盘不逐张要求本人点击授权，Runtime 按需自动建立内部执行租约。
 
-同一能力可由文字或中文语音驱动。语音只是输入/输出通道，所有交易动作仍经过同一个 Runtime、风险规则、幂等键、TqKq 单笔网关和审计链；语音识别和模型循环都不能直接访问 `TqApi`、快期凭据或 Sidecar 令牌。桌面端默认登录云端账号使用服务端模型池（DeepSeek V4.1 Flash、GLM 5.3 Flash，Kimi K3.1 Pro 按会员档位可选），本机环境可用自带 DeepSeek Key 或 ChatGPT；更换模型供应商不会扩大交易权限。
+同一能力可由文字或中文语音驱动。语音只是输入/输出通道，所有交易动作仍经过同一个 Runtime、风险规则、幂等键、模拟单笔网关（本站模拟引擎）和审计链；语音识别和模型循环都不能直接访问 `TqApi`、快期凭据或 Sidecar 令牌。桌面端默认登录云端账号使用服务端模型池（DeepSeek V4.1 Flash、GLM 5.3 Flash，Kimi K3.1 Pro 按会员档位可选），本机环境可用自带 DeepSeek Key 或 ChatGPT；更换模型供应商不会扩大交易权限。
 
 ## 2. 模拟执行语义
 
@@ -33,8 +33,8 @@ AI 发起模拟动作
   -> Runtime 校验用户设置、行情、持仓、Tick、涨跌停与风险规则
   -> 创建可审计交易记录
   -> 复用 SimulationOrderService 生成唯一 clientOrderId
-  -> Sidecar 最多调用一次 insert_order
-  -> 回读 TqKq 委托/成交/持仓事实
+  -> 本站模拟引擎（paper-engine）最多提交一次模拟委托
+  -> 回读本站模拟账户委托/成交/持仓事实
 ```
 
 撤单只能针对当前用户已经存在、仍可撤且属于允许合约的委托。平仓必须由 Runtime 根据真实持仓决定 `BUY/SELL` 以及 `CLOSE/CLOSETODAY`，AI 不能自行拼接平仓字段。

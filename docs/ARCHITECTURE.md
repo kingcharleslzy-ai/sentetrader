@@ -172,7 +172,7 @@ AI 自主执行只允许 `store.is_execution_owner` 判定的执行负责人；o
 
 本节保存本轮研究与设计取舍。产品当前以模拟盘为主，第一优先级是行情及时呈现、切换品种和周期流畅；下单、撤单和平仓的可靠性是必须保留的底线。不能以“交易线程没有受影响”代替行情体验验收，也不能用缓存旧行情掩盖延迟或断线。
 
-**当前边界。** 游客与已登录成员的页面合约目录、报价、图表，以及纯行情 AI/CLI 能力，共用公共 data-only 会话（2026-10-04 起为多账号接力：有序源清单存 `market_sources` 表，首启用 `AI_TRADER_SHARED_MARKET_ACCOUNT_IDS` 播种——优先于旧单账号变量 `AI_TRADER_SHARED_MARKET_ACCOUNT_ID` / `AI_TRADER_GUEST_MARKET_ACCOUNT_ID`——之后以库为准，管理员 `PUT /api/admin/market-sources` 在线维护；每源 48 组 K 线上限、通道创建时固定到源，满/故障时向下一健康源接力；2026-10-13 起新通道分散：按清单顺序每源先放到 16 组（`AI_TRADER_MARKET_SOURCE_SPREAD`，设 48 即回到“先填满第一个源”），之后放到负载最低的健康源，让图表分到多个号池子进程、用上多个核；某源接近 16 组时先预热清单里下一个空闲源（号池子进程登录、目录），行情专用账号排在最后，仍是前面的源快放满时才启动；2026-10-14 起源还在载入的冷序列或刚换源的通道，读者共享同一图表的一次载入、最多等 20 秒首帧，已在服务的图表从换源那一刻起继续给上一份并标 `stale`，从换源起算超时才按失败处理）。用户已选择 `lzy393705181` 并确认可对外展示。共享行情独立于游客开关，读取它不会把访问者变成源账户的用户，也不要求先连接访问者本人的快期账户。资金、持仓、订单、策略执行与下单前报价核验仍使用各自 `TqApi(TqKq(), auth=本人TqAuth)`；规则回测的深历史仍走原有独立 HistoryActor，本轮不改写交易内核。公共 worker 暂借该成员池进程，另有 TqSim 数据会话，原 TqKq 账户连接仍保留，因此并未消除每个交易账户的固定进程成本。代码、部署与开市时延验收分别记录，不因候选测试通过即声称线上已启用。
+**当前边界。** 游客与已登录成员的页面合约目录、报价、图表，以及纯行情 AI/CLI 能力，共用公共 data-only 会话（2026-10-04 起为多账号接力：有序源清单存 `market_sources` 表，首启用 `AI_TRADER_SHARED_MARKET_ACCOUNT_IDS` 播种——优先于旧单账号变量 `AI_TRADER_SHARED_MARKET_ACCOUNT_ID` / `AI_TRADER_GUEST_MARKET_ACCOUNT_ID`——之后以库为准，管理员 `PUT /api/admin/market-sources` 在线维护；每源 48 组 K 线上限、通道创建时固定到源，满/故障时向下一健康源接力；2026-10-13 起新通道分散：按清单顺序每源先放到 16 组（`AI_TRADER_MARKET_SOURCE_SPREAD`，设 48 即回到“先填满第一个源”），之后放到负载最低的健康源，让图表分到多个号池子进程、用上多个核；某源接近 16 组时先预热清单里下一个空闲源（号池子进程登录、目录），行情专用账号排在最后，仍是前面的源快放满时才启动；2026-10-14 起源还在载入的冷序列或刚换源的通道，读者共享同一图表的一次载入、最多等 20 秒首帧，已在服务的图表从换源那一刻起继续给上一份并标 `stale`，从换源起算超时才按失败处理）。用户已选择 `lzy393705181` 并确认可对外展示。共享行情独立于游客开关，读取它不会把访问者变成源账户的用户，也不要求先连接访问者本人的快期账户。2026-09-26 落地本轮公共行情时，资金、持仓、订单、策略执行与下单前报价核验仍使用各自 `TqApi(TqKq(), auth=本人TqAuth)`（2026-10-30 停用快期模拟交易、2026-11-10 删除快期下单代码后，模拟交易与账户事实已统一由本站模拟引擎 `paper-engine` 承担，见上文“账户与身份”与下文“本站模拟引擎”）；规则回测的深历史仍走原有独立 HistoryActor。公共 worker 暂借该成员池进程，另有 TqSim 数据会话，原 TqKq 账户连接仍保留，因此并未消除每个交易账户的固定进程成本。代码、部署与开市时延验收分别记录，不因候选测试通过即声称线上已启用。
 
 ```text
 快期行情 → 公共 data-only SDK 会话 → Runtime 同合约/周期的一份最新状态 → 游客 SSE / 普通用户 feed.market
@@ -302,7 +302,7 @@ Agent 创建候选
 
 图表点价只把按合约 Tick 对齐的价格写入候选输入，不触发交易；Runtime 必须再次校验价格为有限正数、落在 Tick 上且未越过涨跌停。行情、账户或持仓状态不是当前可用状态时，客户端按钮禁用，服务端仍独立失败关闭。盘口深度按数据源实际字段展示，缺失不能补成虚构买卖档；来源与能力声明仍由数据适配器负责。
 
-交易确认复用 Proposal、幂等键、审计和 outbox。`PREPARED` 重启后不自动提交；`CALL_STARTED` 重启后转 `UNKNOWN`；`UNKNOWN` 只查询原 `clientOrderId`，not-found 也不重派。止损用 `ARMED -> TRIGGERING` 条件更新占有一次触发权，并在调用网关前持久化平仓 `clientOrderId`，重启后只能回读原单。急停原子撤销授权、取消未触发止损并逐张撤销 AI 自己的活动委托，不自动平仓。TqKq 是订单、成交和持仓事实源；没有真实账户、强平、追价撤单重报或关闭风控接口，云端执行始终关闭。详见 [AI 自主模拟交易与语音会话 v1](AI_AUTONOMY_AND_VOICE_V1.md)。
+交易确认复用 Proposal、幂等键、审计和 outbox。`PREPARED` 重启后不自动提交；`CALL_STARTED` 重启后转 `UNKNOWN`；`UNKNOWN` 只查询原 `clientOrderId`，not-found 也不重派。止损用 `ARMED -> TRIGGERING` 条件更新占有一次触发权，并在调用网关前持久化平仓 `clientOrderId`，重启后只能回读原单。急停原子撤销授权、取消未触发止损并逐张撤销 AI 自己的活动委托，不自动平仓。本站模拟引擎（`paper-engine`）是模拟订单、成交和持仓事实源（快期仅用于登录验证与行情，`tqkq_sim_order_links` 为保留的订单链接表名）；没有真实账户、强平、追价撤单重报或关闭风控接口，云端执行始终关闭。详见 [AI 自主模拟交易与语音会话 v1](AI_AUTONOMY_AND_VOICE_V1.md)。
 
 下单耗时打点（2026-09-27）：每次提交在 Runtime 日志写一行 `order_timing client_order_id=… checks_ms=…（报价/价格/风控检查与 CALL_STARTED 写入）gateway_ms=…（到本账户 Sidecar 的往返）sidecar_queued_ms=…（在 TqSdk actor 前排队）sidecar_exchange_ms=…（insert 到交易所回报）status=…`，确认接口另写 `order_confirm_timing proposal=… server_ms=…`；成交时刻看 `account_trades.trade_date_time`。读取：`sudo docker logs ai-trader-production-trader-runtime-<slot>-1 2>&1 | grep order_timing`。Sidecar actor 每轮读行情后的 0.1 秒空等改为等命令队列，委托入队即处理；读行情的最长 0.25 秒等待也切成 0.05 秒一段，每段后看命令队列，有委托或读报价就提前结束（生产休市实测：经 actor 的报价读取 p50 143 ms、最长 255 ms，而 Runtime→Sidecar 的 HTTP 往返仅 1.4 ms）。无命令时仍等满 0.25 秒，快照构建频率不变。
 
@@ -317,7 +317,7 @@ Agent 创建候选
 ## 9. 外部部署适配点
 
 - Runtime 的 Python `RunnableAdapter` 协议由 Fake 与原生模型适配器实现；客户端通过 Runtime 接口使用模型。
-- Runtime data providers：隔离 sidecar 已完成；真实 TqKq 模拟委托烟测需要用户明确授权，并只允许 1 手低成交概率限价后撤单。
+- Runtime data providers：隔离只读行情 sidecar 与本站模拟引擎已完成；快期模拟下单已下线，模拟委托验收仅经测试账号在其本站模拟账户执行。
 - Backtest runner：确定性合成引擎已完成；官方 TqSdk 历史回测与规则回测并存，数据来源、时间范围、费用和精度随制品记录。
 - Persistence：本地/容器 SQLite 已按用户约束查询；生产多副本部署需托管数据库、对象存储、备份和迁移流程。
 - Tauri shell：窗口生命周期、签名会话、macOS 签名自动更新与 Developer ID 签名/公证已完成；Windows 商业代码签名和平台沙箱复核仍待完成。
